@@ -34,6 +34,7 @@ const permissions = {
   overview: "console.read",
   usage: "console.read",
 } as const;
+const managementPages = new Set<ExtensionPage>(["apis", "grants", "members", "departments", "accounts"]);
 
 /** Business pages render inside the existing LiteLLM dashboard layout. */
 export function GatewayExtension({ page }: { page: ExtensionPage }) {
@@ -41,8 +42,19 @@ export function GatewayExtension({ page }: { page: ExtensionPage }) {
   const me = useGatewayQuery("me");
   const snapshot = useGatewayQuery("snapshot", undefined, !!me.data);
   const write = useWriter(str(me.data?.csrf_token));
-  if (me.isPending || snapshot.isPending) return <p className="p-6">{t("loading")}</p>;
-  if (me.error || snapshot.error) return <Notice error={me.error || snapshot.error} />;
+  const managementPage = managementPages.has(page);
+  if (me.error || snapshot.error)
+    return (
+      <div className="p-6">
+        <Notice error={me.error || snapshot.error} />
+      </div>
+    );
+  if (me.isPending || snapshot.isPending)
+    return (
+      <p className="p-6" role="status">
+        {t("loading")}
+      </p>
+    );
   if (!strings(snapshot.data?.permissions).includes(permissions[page])) return <Notice error={t("noAccess")} />;
   const views = {
     services: <Tools services />,
@@ -59,8 +71,12 @@ export function GatewayExtension({ page }: { page: ExtensionPage }) {
   };
   return (
     <GatewaySession.Provider value={{ me: me.data ?? {}, snapshot: snapshot.data ?? {}, write }}>
-      <section className="mx-auto max-w-7xl space-y-5 p-6">
-        <h1 className="text-2xl font-semibold">{t(page)}</h1>
+      <section
+        className={
+          managementPage ? "mx-auto max-w-[96rem] px-3 py-5 sm:px-6 sm:py-7 lg:px-8" : "mx-auto max-w-7xl space-y-5 p-6"
+        }
+      >
+        {!managementPage && <h1 className="text-2xl font-semibold">{t(page)}</h1>}
         {views[page]}
       </section>
     </GatewaySession.Provider>

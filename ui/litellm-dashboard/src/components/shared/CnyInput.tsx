@@ -24,7 +24,7 @@ export function CnyInput({ usdValue, onUsdChange, onBlur, ...props }: CnyInputPr
       value={draft ?? display}
       onChange={handleChange}
       onBlur={(event) => {
-        setDraft(null);
+        if (event.currentTarget.validity.valid) setDraft(null);
         onBlur?.(event);
       }}
     />
