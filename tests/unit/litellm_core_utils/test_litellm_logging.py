@@ -9059,6 +9059,36 @@ def test_responses_stream_spend_matches_managed_byok_breakdown(
     assert payload["response_cost"] == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    "stream, cached, reported, expected",
+    [(True, False, 0.0, 0.025), (True, True, 0.0, 0.0), (False, False, 0.0, 0.0), (True, False, 0.002, 0.002)],
+)
+def test_managed_chat_spend_prices_final_usage_after_empty_initial_chunk(
+    monkeypatch: pytest.MonkeyPatch, stream: bool, cached: bool, reported: float, expected: float
+):
+    logger = _make_logging_obj(stream=stream)
+    deployment = "managed-chat-final-usage"
+    rates = {"input_cost_per_token": 0.001, "output_cost_per_token": 0.003}
+    monkeypatch.setitem(litellm.model_cost, deployment, {"litellm_provider": "openai", "mode": "chat", **rates})
+    info = {"id": deployment, "managed_gateway": {"enabled": True}, **rates}
+    logger.update_environment_variables(
+        model="openai/test-chat", user="", optional_params={}, litellm_params={"metadata": {"model_info": info}}
+    )
+    logger.model_call_details.update(call_type="acompletion", cache_hit=cached, response_cost=reported)
+    logger.set_cost_breakdown(input_cost=0, output_cost=0, total_cost=0, cost_for_built_in_tools_cost_usd_dollar=0)
+    response = ModelResponse(
+        model="test-chat", usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "cost": 0}
+    )
+    response.hidden_params["response_cost"] = 0.0
+    now = datetime.datetime.now()
+    payload = logger._build_standard_logging_payload(response, now, now)
+
+    assert payload is not None
+    assert payload["response_cost"] == pytest.approx(expected)
+    if expected == 0.025:
+        assert payload["cost_breakdown"]["total_cost"] == pytest.approx(expected)
+
+
 def test_get_assembled_streaming_response_bills_a_provider_reported_usage_cost():
     """A Responses stream whose completed event carries ``usage.cost`` is billed that number,
     the way an assembled chat stream already is, instead of a price-map estimate."""
