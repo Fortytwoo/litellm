@@ -9029,6 +9029,36 @@ def test_managed_stream_bills_responses_deployment_rates(monkeypatch: pytest.Mon
     assert logger.response_cost_calculator(result=assembled, cache_hit=True) == 0
 
 
+@pytest.mark.parametrize(
+    "managed, byok, cached, recorded, expected",
+    [
+        (True, True, False, 0.0, 0.018),
+        (True, True, True, 0.0, 0.0),
+        (False, True, False, 0.0, 0.0),
+        (True, False, False, 0.0, 0.0),
+        (True, True, False, 0.012, 0.012),
+    ],
+)
+def test_responses_stream_spend_matches_managed_byok_breakdown(
+    managed: bool, byok: bool, cached: bool, recorded: float, expected: float
+):
+    logger = _responses_stream_logging_obj()
+    info = {"id": "stream-billing", "managed_gateway": {"enabled": True}} if managed else {"id": "direct"}
+    logger.litellm_params["litellm_metadata"] = {"model_info": info}
+    logger.model_call_details.update(call_type="aresponses", cache_hit=cached, response_cost=recorded)
+    logger.set_cost_breakdown(
+        input_cost=0.012, output_cost=0.006, total_cost=0.018, cost_for_built_in_tools_cost_usd_dollar=0.0
+    )
+    response = _completed_responses_event(
+        ResponseAPIUsage(input_tokens=12, output_tokens=2, total_tokens=14, cost=0.0, is_byok=byok)
+    ).response
+    now = datetime.datetime.now()
+    payload = logger._build_standard_logging_payload(response, now, now)
+
+    assert payload is not None
+    assert payload["response_cost"] == pytest.approx(expected)
+
+
 def test_get_assembled_streaming_response_bills_a_provider_reported_usage_cost():
     """A Responses stream whose completed event carries ``usage.cost`` is billed that number,
     the way an assembled chat stream already is, instead of a price-map estimate."""
