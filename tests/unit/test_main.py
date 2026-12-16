@@ -4123,6 +4123,38 @@ def test_stream_chunk_builder_skips_stamp_when_cost_is_unpriceable():
     assert response._hidden_params.get("response_cost") is None
 
 
+@pytest.mark.parametrize(
+    "managed, rates, reported, expected",
+    [
+        (True, (0.001, 0.003), 0.0, 0.025),
+        (True, (0.001, 0.003), 0.00001, 0.025),
+        (True, (0.0, 0.0), 0.5, 0.0),
+        (True, None, 0.5, 0.5),
+        (False, (0.001, 0.003), 0.5, 0.5),
+    ],
+)
+def test_managed_stream_bills_deployment_rates(
+    monkeypatch: pytest.MonkeyPatch, managed: bool, rates: tuple[float, float] | None, reported: float, expected: float
+):
+    logger = _stream_builder_logging_obj()
+    prices = {"input_cost_per_token": rates[0], "output_cost_per_token": rates[1]} if rates else {}
+    deployment = "managed-stream-chat"
+    monkeypatch.setitem(litellm.model_cost, deployment, {"litellm_provider": "openai", "mode": "chat", **prices})
+    marker = {"managed_gateway": {"enabled": True}} if managed else {}
+    logger.litellm_params["metadata"] = {"model_info": {"id": deployment, **marker, **prices}}
+    chunk = _stream_builder_text_chunk("gpt-4o", "")
+    chunk.usage = Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15, cost=reported)
+    response = litellm.stream_chunk_builder(
+        chunks=[_stream_builder_text_chunk("gpt-4o", "Hello", finish_reason="stop"), chunk],
+        messages=[{"role": "user", "content": "hi"}],
+        logging_obj=logger,
+    )
+
+    assert response is not None
+    assert logger.response_cost_calculator(result=response) == pytest.approx(expected)
+    assert logger.response_cost_calculator(result=response, cache_hit=True) == 0
+
+
 def test_stream_chunk_builder_keeps_provider_reported_usage_cost():
     usage_chunk: Final = _stream_builder_text_chunk("gpt-4o", "")
     usage_chunk.usage = Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15, cost=0.5)
