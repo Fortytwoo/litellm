@@ -6710,13 +6710,31 @@ def get_standard_logging_object_payload(
             base_model = metadata.get("deployment")
         custom_pricing: Final = use_custom_pricing_for_model(litellm_params=litellm_params)
         raw_response_cost: Final = kwargs.get("response_cost")
-        llm_response_cost: Final[float] = raw_response_cost or 0.0
+        # BYOK streams can carry a zero platform fee after the deployment already priced the generated tokens.
+        managed_breakdown: Final = (
+            logging_obj.cost_breakdown
+            if status == "success"
+            and call_type in ("aresponses", "responses")
+            and logging_obj.stream
+            and not cache_hit
+            and not raw_response_cost
+            and usage_dict.get("is_byok") is True
+            and usage_dict.get("cost") == 0
+            and (
+                isinstance(metadata.get("model_info", {}).get("managed_gateway"), Mapping)
+                or isinstance(litellm.model_cost.get(_model_id, {}).get("managed_gateway"), Mapping)
+            )
+            else None
+        )
+        llm_response_cost: Final[float] = (
+            managed_breakdown.get("total_cost", 0.0) if managed_breakdown else raw_response_cost or 0.0
+        )
         guardrail_cost: Final = guardrail_information_cost(metadata.get("standard_logging_guardrail_information"))
         response_cost: Final[float] = llm_response_cost + guardrail_cost
 
         # clean up litellm hidden params
         clean_hidden_params: Final = StandardLoggingPayloadSetup.get_hidden_params(hidden_params)
-        if clean_hidden_params["response_cost"] is None and raw_response_cost is not None:
+        if managed_breakdown or (clean_hidden_params["response_cost"] is None and raw_response_cost is not None):
             clean_hidden_params["response_cost"] = llm_response_cost
         if clean_hidden_params["litellm_overhead_time_ms"] is None and status == "success":
             # /v1/messages dict results and the bridge stream wrappers keep it on the logging object;
