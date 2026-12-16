@@ -9005,6 +9005,30 @@ def _responses_stream_logging_obj() -> LitellmLogging:
     return logging_obj
 
 
+@pytest.mark.parametrize("reported", [0.0, 0.00001])
+def test_managed_stream_bills_responses_deployment_rates(monkeypatch: pytest.MonkeyPatch, reported: float):
+    logger = _responses_stream_logging_obj()
+    rates = {"input_cost_per_token": 0.001, "output_cost_per_token": 0.003}
+    deployment = "managed-stream-responses"
+    monkeypatch.setitem(litellm.model_cost, deployment, {"litellm_provider": "openai", "mode": "chat", **rates})
+    logger.litellm_params["litellm_metadata"] = {
+        "model_info": {"id": deployment, "managed_gateway": {"enabled": True}, **rates}
+    }
+    now = datetime.datetime.now()
+    assembled = logger._get_assembled_streaming_response(
+        result=_completed_responses_event(
+            ResponseAPIUsage(input_tokens=12, output_tokens=2, total_tokens=14, cost=reported)
+        ),
+        start_time=now,
+        end_time=now,
+        is_async=True,
+        streaming_chunks=[],
+    )
+
+    assert logger.response_cost_calculator(result=assembled) == pytest.approx(0.018)
+    assert logger.response_cost_calculator(result=assembled, cache_hit=True) == 0
+
+
 def test_get_assembled_streaming_response_bills_a_provider_reported_usage_cost():
     """A Responses stream whose completed event carries ``usage.cost`` is billed that number,
     the way an assembled chat stream already is, instead of a price-map estimate."""

@@ -2066,6 +2066,21 @@ class Logging(LiteLLMLoggingBaseClass):
             usage=usage,
         )
 
+    def uses_managed_token_pricing(self, result: object) -> bool:
+        """A managed deployment bills its configured token rates even when BYOK reports only a platform fee."""
+        info: Final = _deployment_model_info(getattr(self, "litellm_params", None))
+        if not isinstance(info.get("managed_gateway"), Mapping):
+            return False
+        deployment_id: Final = self.get_router_model_id()
+        if not deployment_id or deployment_id not in litellm.model_cost:
+            return False
+        rates: Final = litellm.model_cost[deployment_id]
+        return (
+            rates.get("input_cost_per_token") is not None
+            and rates.get("output_cost_per_token") is not None
+            and self._custom_pricing_for(result)
+        )
+
     def _custom_pricing_for(self, result: object) -> bool:
         litellm_params: Final = getattr(self, "litellm_params", None)
         result_hidden_params: Final = getattr(result, HIDDEN_PARAMS_ATTR, None) or MappingProxyType({})
@@ -4178,7 +4193,8 @@ class Logging(LiteLLMLoggingBaseClass):
         ):
             ## return unified Usage object
             if isinstance(result.response.usage, ResponseAPIUsage):
-                set_response_cost_in_hidden_params(result.response, result.response.usage.cost)
+                if not self.uses_managed_token_pricing(result.response):
+                    set_response_cost_in_hidden_params(result.response, result.response.usage.cost)
                 transformed_usage: Final = ResponseAPILoggingUtils.transform_response_api_usage_to_chat_usage(
                     result.response.usage
                 )
