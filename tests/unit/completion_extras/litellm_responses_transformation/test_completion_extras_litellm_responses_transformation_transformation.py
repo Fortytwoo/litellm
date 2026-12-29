@@ -1191,6 +1191,56 @@ def test_function_call_done_emits_is_finished():
     )
 
 
+@pytest.mark.parametrize("kind", ["response.function_call_arguments.delta", "response.custom_tool_call_input.delta"])
+def test_empty_argument_delta_is_a_nonterminal_noop(kind):
+    from litellm.completion_extras.litellm_responses_transformation.transformation import (
+        OpenAiResponsesToChatCompletionStreamIterator,
+    )
+
+    stream = OpenAiResponsesToChatCompletionStreamIterator(streaming_response=iter(()), sync_stream=True)
+    event = {"type": kind, "output_index": 3, "delta": "", "sequence_number": 82, "obfuscation": "padding"}
+    empty = stream.chunk_parser(event).choices[0]
+    assert not empty.delta.tool_calls and not empty.delta.content
+    assert empty.finish_reason is None
+    first = stream.chunk_parser({**event, "output_index": 1, "delta": "a"}).choices[0].delta.tool_calls[0]
+    second = stream.chunk_parser({**event, "delta": "b"}).choices[0].delta.tool_calls[0]
+    assert (first.index, first.function.arguments) == (0, "a")
+    assert (second.index, second.function.arguments) == (1, "b")
+
+
+@pytest.mark.parametrize("fields", [{}, {"delta": None}, {"delta": False}, {"delta": 1}, {"delta": ["invalid"]}])
+def test_malformed_argument_delta_still_fails(fields):
+    from litellm.completion_extras.litellm_responses_transformation.transformation import (
+        OpenAiResponsesToChatCompletionStreamIterator,
+    )
+
+    with pytest.raises(ValueError, match="Invalid function argument delta"):
+        OpenAiResponsesToChatCompletionStreamIterator.translate_responses_chunk_to_openai_stream(
+            {"type": "response.function_call_arguments.delta", **fields}
+        )
+
+
+def test_empty_delta_between_argument_fragments_keeps_the_tool_call():
+    from litellm.completion_extras.litellm_responses_transformation.transformation import (
+        OpenAiResponsesToChatCompletionStreamIterator,
+    )
+    from litellm.types.llms.openai import ResponsesAPIStreamEvents
+
+    stream = OpenAiResponsesToChatCompletionStreamIterator(streaming_response=iter(()), sync_stream=True)
+    item = {"type": "function_call", "name": "lookup", "call_id": "call_1", "arguments": ""}
+    added = stream.chunk_parser({"type": "response.output_item.added", "output_index": 1, "item": item})
+    assert added.choices[0].delta.tool_calls[0].id == "call_1"
+    event = {"type": ResponsesAPIStreamEvents.FUNCTION_CALL_ARGUMENTS_DELTA, "output_index": 1}
+    choices = [stream.chunk_parser({**event, "delta": part}).choices[0] for part in ('{"n":', "", "2}")]
+    assert all(choice.finish_reason is None for choice in choices)
+    calls = [call for choice in choices for call in (choice.delta.tool_calls or [])]
+    assert [(call.index, call.function.arguments) for call in calls] == [(0, '{"n":'), (0, "2}")]
+    completed = stream.chunk_parser(
+        {"type": "response.completed", "response": {"status": "completed", "output": [{**item, "arguments": '{"n":2}'}]}}
+    )
+    assert completed.choices[0].finish_reason == "tool_calls"
+
+
 def test_text_plus_tool_calls_sequence():
     """
     Test the full sequence when model returns text + tool_calls.
